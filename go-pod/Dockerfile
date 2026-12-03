@@ -31,6 +31,13 @@ RUN set -eu; \
       exit 1; \
     fi
 
+# GNU patch: Debian package (no upstream release binaries with checksums). Needed by terminator
+# `make third-party` (and anything that depends on it) to apply patches to pinned module copies.
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends patch && \
+    apt-get clean && \
+    rm -rf /var/lib/apt/lists/*
+
 # Installed in this stage without overrides, so the module and build caches stay in the image and
 # `go run golang.org/x/vuln/cmd/govulncheck@<same version>` (the repos' `make vuln`) is served from the cache (only a module lookup goes to the network).
 # govulncheck publishes no release binaries (golang/vuln has no release assets), so it stays a go install.
