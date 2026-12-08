@@ -33,8 +33,11 @@ RUN set -eu; \
 
 # GNU patch: Debian package (no upstream release binaries with checksums). Needed by terminator
 # `make third-party` (and anything that depends on it) to apply patches to pinned module copies.
+# netcat-openbsd: `nc` for readiness probes and ad-hoc port checks inside agent pods.
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends patch && \
+    apt-get install -y --no-install-recommends \
+    patch \
+    netcat-openbsd && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
