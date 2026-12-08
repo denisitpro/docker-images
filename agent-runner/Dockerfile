@@ -34,6 +34,7 @@ RUN apt-get update && \
     bash \
     curl \
     jq \
+    netcat-openbsd \
     ca-certificates && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
@@ -92,9 +93,9 @@ RUN set -eu; \
     rm -f "${asset}" oasdiff checksum.txt; \
     oasdiff --version
 
-# rtk: release archive, sha256 from the release's checksums.txt. v1.2.1 ships no x86_64 glibc
-# tarball; both arches have a static musl build (x86_64 static-pie, aarch64 statically linked),
-# which runs on the glibc trixie base. The archive name is the Rust triple, not TARGETARCH.
+# rtk: release archive, sha256 from the release's checksums.txt. Prefer the static musl build
+# (x86_64 static-pie, aarch64 statically linked); it runs on the glibc trixie base. The archive
+# name is the Rust triple, not TARGETARCH.
 RUN set -eu; \
     case "${TARGETARCH}" in \
       amd64) rust_arch=x86_64 ;; \
