@@ -1,5 +1,10 @@
 # syntax=docker/dockerfile:1.6
 ARG GO_VERSION
+ARG BUN_VERSION
+
+# bun: same step as agent-runner/Dockerfile. Agents publish their commits with a Bun script
+# (git-publish-api.ts, GitHub GraphQL createCommitOnBranch) instead of git push (dotfiles#446).
+FROM oven/bun:${BUN_VERSION} AS bun
 
 FROM golang:${GO_VERSION}-trixie AS final
 ARG TARGETARCH
@@ -40,6 +45,8 @@ RUN apt-get update && \
     netcat-openbsd && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
+
+COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 
 # Installed in this stage without overrides, so the module and build caches stay in the image and
 # `go run golang.org/x/vuln/cmd/govulncheck@<same version>` (the repos' `make vuln`) is served from the cache (only a module lookup goes to the network).

@@ -79,4 +79,5 @@ jobs:
             GO_VERSION=${{ matrix.go_version }}
             GOLANGCI_LINT_VERSION=${{ env.GOLANGCI_LINT_VERSION }}
             GOVULNCHECK_VERSION=${{ env.GOVULNCHECK_VERSION }}
+            BUN_VERSION=${{ env.BUN_VERSION }}
           builder: ${{ steps.create_builder.outputs.name }}
