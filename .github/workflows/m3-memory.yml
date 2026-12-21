@@ -1,0 +1,88 @@
+name: publish m3-memory
+"on":
+  push:
+    branches:
+      - main
+    paths:
+      - 'm3-memory/**'
+    # tags:
+    #   - '**'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Image version tag (e.g. 2026.10.25.0)
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.workflow }}
+  cancel-in-progress: false
+jobs:
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Compute build versions
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          source m3-memory/version.txt
+          SHORT_SHA="${GITHUB_SHA::7}"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            RAW="$INPUT_VERSION"
+          elif [ "$EVENT_NAME" = "push" ]; then
+            RAW="$M3_VERSION"
+          else
+            echo "::error::image publish runs only on push or workflow_dispatch" >&2
+            exit 1
+          fi
+          VERSION="$(printf '%s' "$RAW" | tr '[:upper:]' '[:lower:]')"
+          [[ "$VERSION" =~ ^v[0-9] ]] && VERSION="${VERSION#v}"
+          VERSION="$(printf '%s' "$VERSION" | sed -E 's/[^a-z0-9._-]+/-/g; s/^[.-]+//; s/[.-]+$//')"
+          printf '%s' "$VERSION" | grep -Eq '^[a-z0-9][a-z0-9._-]{0,119}$' || { echo "::error::cannot derive a Docker tag from '$RAW'" >&2; exit 1; }
+          [ -n "$SHORT_SHA" ] || { echo "::error::empty SHORT_SHA" >&2; exit 1; }
+          {
+            echo "short_sha=$SHORT_SHA"
+            echo "timestamp=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "version=$VERSION"
+            echo "version_immutable=${VERSION}-${SHORT_SHA}"
+            echo "m3_version=$M3_VERSION"
+            echo "python_version=$PYTHON_VERSION"
+            echo "uv_version=$UV_VERSION"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v7
+        with:
+          context: ./m3-memory
+          file: ./m3-memory/Dockerfile
+          push: true
+          platforms: linux/amd64
+          build-args: |
+            M3_VERSION=${{ steps.meta.outputs.m3_version }}
+            PYTHON_VERSION=${{ steps.meta.outputs.python_version }}
+            UV_VERSION=${{ steps.meta.outputs.uv_version }}
+            BUILD_ID=${{ steps.meta.outputs.version_immutable }}
+            CI_COMMIT_SHORT_SHA=${{ steps.meta.outputs.short_sha }}
+            CI_COMMIT_REF_NAME=${{ github.ref_name }}
+            CI_COMMIT_TIMESTAMP=${{ steps.meta.outputs.timestamp }}
+          tags: |
+            denisitpro/m3-memory:${{ steps.meta.outputs.version_immutable }}
+            denisitpro/m3-memory:${{ steps.meta.outputs.version }}
+            denisitpro/m3-memory:latest
