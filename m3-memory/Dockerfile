@@ -1,0 +1,38 @@
+# syntax=docker/dockerfile:1.6
+FROM python:3.12-slim-bookworm
+
+ARG M3_VERSION
+ARG BUILD_ID
+ARG CI_COMMIT_SHORT_SHA
+ARG CI_COMMIT_REF_NAME
+ARG CI_COMMIT_TIMESTAMP
+
+RUN test -n "$M3_VERSION" || { echo "M3_VERSION build arg is required" >&2; exit 1; } && \
+    test -n "$BUILD_ID" || { echo "BUILD_ID build arg is required" >&2; exit 1; } && \
+    test -n "$CI_COMMIT_SHORT_SHA" || { echo "CI_COMMIT_SHORT_SHA build arg is required" >&2; exit 1; } && \
+    test -n "$CI_COMMIT_REF_NAME" || { echo "CI_COMMIT_REF_NAME build arg is required" >&2; exit 1; } && \
+    test -n "$CI_COMMIT_TIMESTAMP" || { echo "CI_COMMIT_TIMESTAMP build arg is required" >&2; exit 1; } && \
+    python -m pip install --no-cache-dir --disable-pip-version-check \
+      "m3-memory[postgres]==${M3_VERSION}" && \
+    groupadd --gid 10001 m3 && \
+    useradd --uid 10001 --gid 10001 --create-home --home-dir /data --shell /usr/sbin/nologin m3 && \
+    install -d -o 10001 -g 10001 /data /data/.m3/config /data/.m3/engine /app && \
+    printf 'version: %s\ntimestamp: %s\ncommitHash: %s\nbranch: %s\nm3Version: %s\n' \
+      "$BUILD_ID" "$CI_COMMIT_TIMESTAMP" "$CI_COMMIT_SHORT_SHA" "$CI_COMMIT_REF_NAME" "$M3_VERSION" > /app/version.txt
+
+LABEL org.opencontainers.image.version="$BUILD_ID" \
+      org.opencontainers.image.revision="$CI_COMMIT_SHORT_SHA" \
+      org.opencontainers.image.created="$CI_COMMIT_TIMESTAMP" \
+      org.opencontainers.image.source="https://github.com/denisitpro/docker-images" \
+      org.opencontainers.image.title="m3-memory"
+
+ENV HOME=/data \
+    M3_CONFIG_ROOT=/data/.m3/config \
+    PYTHONUNBUFFERED=1
+
+WORKDIR /data
+USER 10001:10001
+
+EXPOSE 8080
+ENTRYPOINT ["m3"]
+CMD ["serve", "--host", "0.0.0.0", "--port", "8080"]
