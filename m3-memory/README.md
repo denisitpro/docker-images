@@ -1,7 +1,8 @@
 # m3-memory image
 
-This image installs the upstream `m3-memory[postgres]` distribution at the exact
-version in `version.txt` on the official Python 3.12 slim image. PostgreSQL is
+This image installs upstream `m3-memory[postgres]` with `uv` at build time on
+the official Python slim image (Debian Trixie). `version.txt` pins M3, Python,
+and uv; the uv binary is not copied into the runtime image. PostgreSQL is
 external; this image neither includes nor starts a database.
 
 ## Runtime contract
@@ -12,9 +13,12 @@ external; this image neither includes nor starts a database.
 - Runs on `linux/amd64`, as UID/GID `10001:10001`, with `HOME=/data` and
   `M3_CONFIG_ROOT=/data/.m3/config`. Persist `/data` for config, secrets, engine
   state, and any SQLite-backed data.
-- Entrypoint: `m3`; default command:
-  `serve --host 0.0.0.0 --port 8080`. MCP streamable HTTP endpoint is `/mcp`
-  on container port `8080`. Put TLS and any public ingress in front of it. M3
+- Entrypoint: upstream `m3`. The default command
+  `serve --host 0.0.0.0 --port 8080` listens on all IPv4 interfaces in the
+  container. The pinned upstream release cannot bind `::`: it constructs an
+  invalid HTTP issuer URL for the IPv6 wildcard and fails on startup.
+  The MCP streamable HTTP endpoint is `/mcp`. Put TLS and any public ingress
+  in front of it. M3
   requires bearer authentication and refuses to start without `M3_SERVE_TOKEN`
   in its supported secret store.
 - Provide `/data/.m3/config/m3_config.toml` containing `[db]` followed by
@@ -36,9 +40,30 @@ external; this image neither includes nor starts a database.
   interactive ways to create these secrets; do not put their values in
   environment variables.
 
-The Git tag or workflow-dispatch input sets the image release version; the
-version file pins the M3 package independently. The image deliberately does not
-choose a database host, credentials, token, public hostname, TLS, or other
+The workflow publishes on pushes to `main` that change `m3-memory/**`; Git
+tags do not trigger it. Automatic builds use `M3_VERSION` from `version.txt`
+as the image release tag. Manual runs can specify a different image release
+tag without changing the installed M3 version.
+
+The image deliberately does not choose a database host, credentials, token,
+public hostname, TLS, or other
 deployment policy. Override the command if M3 serve options such as
 `--public-host` are required. No M3 setup wizard, PostgreSQL server, or installer
 is run at container startup.
+
+## Local build
+
+From the repository root:
+
+```sh
+source m3-memory/version.txt
+docker build --platform linux/amd64 -t m3-memory:local \
+  --build-arg M3_VERSION="$M3_VERSION" \
+  --build-arg PYTHON_VERSION="$PYTHON_VERSION" \
+  --build-arg UV_VERSION="$UV_VERSION" \
+  --build-arg BUILD_ID=local \
+  --build-arg CI_COMMIT_SHORT_SHA="$(git rev-parse --short=7 HEAD)" \
+  --build-arg CI_COMMIT_REF_NAME=local \
+  --build-arg CI_COMMIT_TIMESTAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  m3-memory
+```

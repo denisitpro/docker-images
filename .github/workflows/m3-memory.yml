@@ -1,9 +1,12 @@
-# M3 image release pipeline, following notixy-api's docker-release workflow.
 name: publish m3-memory
 "on":
   push:
-    tags:
-      - '**'
+    branches:
+      - main
+    paths:
+      - 'm3-memory/**'
+    # tags:
+    #   - '**'
   workflow_dispatch:
     inputs:
       version:
@@ -30,13 +33,14 @@ jobs:
           INPUT_VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
+          source m3-memory/version.txt
           SHORT_SHA="${GITHUB_SHA::7}"
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             RAW="$INPUT_VERSION"
-          elif [[ "${GITHUB_REF}" == refs/tags/* ]]; then
-            RAW="${GITHUB_REF#refs/tags/}"
+          elif [ "$EVENT_NAME" = "push" ]; then
+            RAW="$M3_VERSION"
           else
-            echo "::error::image publish runs only on git tags or workflow_dispatch" >&2
+            echo "::error::image publish runs only on push or workflow_dispatch" >&2
             exit 1
           fi
           VERSION="$(printf '%s' "$RAW" | tr '[:upper:]' '[:lower:]')"
@@ -49,7 +53,9 @@ jobs:
             echo "timestamp=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
             echo "version=$VERSION"
             echo "version_immutable=${VERSION}-${SHORT_SHA}"
-            echo "m3_version=$(tr -d '[:space:]' < m3-memory/version.txt)"
+            echo "m3_version=$M3_VERSION"
+            echo "python_version=$PYTHON_VERSION"
+            echo "uv_version=$UV_VERSION"
           } >> "$GITHUB_OUTPUT"
 
       - name: Set up Docker Buildx
@@ -70,6 +76,8 @@ jobs:
           platforms: linux/amd64
           build-args: |
             M3_VERSION=${{ steps.meta.outputs.m3_version }}
+            PYTHON_VERSION=${{ steps.meta.outputs.python_version }}
+            UV_VERSION=${{ steps.meta.outputs.uv_version }}
             BUILD_ID=${{ steps.meta.outputs.version_immutable }}
             CI_COMMIT_SHORT_SHA=${{ steps.meta.outputs.short_sha }}
             CI_COMMIT_REF_NAME=${{ github.ref_name }}

@@ -1,5 +1,9 @@
 # syntax=docker/dockerfile:1.6
-FROM python:3.12-slim-bookworm
+ARG PYTHON_VERSION
+ARG UV_VERSION
+
+FROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uv
+FROM python:${PYTHON_VERSION}-slim-trixie
 
 ARG M3_VERSION
 ARG BUILD_ID
@@ -7,12 +11,13 @@ ARG CI_COMMIT_SHORT_SHA
 ARG CI_COMMIT_REF_NAME
 ARG CI_COMMIT_TIMESTAMP
 
-RUN test -n "$M3_VERSION" || { echo "M3_VERSION build arg is required" >&2; exit 1; } && \
+RUN --mount=type=bind,from=uv,source=/uv,target=/usr/local/bin/uv \
+    test -n "$M3_VERSION" || { echo "M3_VERSION build arg is required" >&2; exit 1; } && \
     test -n "$BUILD_ID" || { echo "BUILD_ID build arg is required" >&2; exit 1; } && \
     test -n "$CI_COMMIT_SHORT_SHA" || { echo "CI_COMMIT_SHORT_SHA build arg is required" >&2; exit 1; } && \
     test -n "$CI_COMMIT_REF_NAME" || { echo "CI_COMMIT_REF_NAME build arg is required" >&2; exit 1; } && \
     test -n "$CI_COMMIT_TIMESTAMP" || { echo "CI_COMMIT_TIMESTAMP build arg is required" >&2; exit 1; } && \
-    python -m pip install --no-cache-dir --disable-pip-version-check \
+    uv pip install --system --no-cache \
       "m3-memory[postgres]==${M3_VERSION}" && \
     groupadd --gid 10001 m3 && \
     useradd --uid 10001 --gid 10001 --create-home --home-dir /data --shell /usr/sbin/nologin m3 && \
