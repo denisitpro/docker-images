@@ -30,7 +30,7 @@ jobs:
           set -euo pipefail
           source rattle-build/version.txt
           SHORT_SHA="${GITHUB_SHA::7}"
-          VERSION="${RATTLE_COMMIT::7}-r${IMAGE_REV}"
+          VERSION="${RATTLE_COMMIT_DATE}-${RATTLE_COMMIT::7}-r${IMAGE_REV}"
           {
             echo "short_sha=$SHORT_SHA"
             echo "timestamp=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
