@@ -1,0 +1,6 @@
+module(name = "rattle_warm", version = "0.0.0")
+
+bazel_dep(name = "rattle", version = "0.0.0")
+bazel_dep(name = "rules_cc", version = "0.2.18")
+
+local_path_override(module_name = "rattle", path = "/opt/rattle/rattle")
