@@ -11,6 +11,21 @@ ARG TARGETARCH
 ARG GO_VERSION
 ARG GOLANGCI_LINT_VERSION
 ARG GOVULNCHECK_VERSION
+ARG CUE_VERSION
+
+# cue: same step as agent-runner/Dockerfile. Release archive (amd64, arm64). The release has no checksums file, so the sha256 of both archives is pinned in
+# cue-checksums.txt (sha256sum format, names carry the version); a CUE_VERSION without a matching line fails the build.
+COPY cue-checksums.txt /tmp/cue-checksums.txt
+RUN set -eu; \
+    asset="cue_${CUE_VERSION}_linux_${TARGETARCH}.tar.gz"; \
+    cd /tmp; \
+    curl -fsSLO "https://github.com/cue-lang/cue/releases/download/${CUE_VERSION}/${asset}"; \
+    grep -E "  ${asset}\$" cue-checksums.txt > checksum.txt; \
+    sha256sum -c checksum.txt; \
+    tar -xzf "${asset}" cue; \
+    install -m 0755 cue /usr/local/bin/cue; \
+    rm -f "${asset}" cue checksum.txt cue-checksums.txt; \
+    cue version
 
 # Prebuilt release binary, sha256 taken from the release's checksums file (asset picked by TARGETARCH: amd64, arm64).
 # golangci-lint refuses a module whose go.mod `go` directive is newer than the Go it was built with, so the build
