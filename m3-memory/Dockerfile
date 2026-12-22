@@ -22,6 +22,7 @@ RUN --mount=type=bind,from=uv,source=/uv,target=/usr/local/bin/uv \
     groupadd --gid 10001 m3 && \
     useradd --uid 10001 --gid 10001 --create-home --home-dir /data --shell /usr/sbin/nologin m3 && \
     install -d -o 10001 -g 10001 /data /data/.m3/config /data/.m3/engine /app && \
+    chown 10001:10001 /data/.m3 && \
     printf 'version: %s\ntimestamp: %s\ncommitHash: %s\nbranch: %s\nm3Version: %s\n' \
       "$BUILD_ID" "$CI_COMMIT_TIMESTAMP" "$CI_COMMIT_SHORT_SHA" "$CI_COMMIT_REF_NAME" "$M3_VERSION" > /app/version.txt
 
@@ -37,6 +38,10 @@ ENV HOME=/data \
 
 WORKDIR /data
 USER 10001:10001
+
+RUN m3 embedder install-gpu --backend cpu && \
+    m3 embedder fetch-model && \
+    m3 config set embed.inproc true
 
 EXPOSE 8080
 ENTRYPOINT ["m3"]
