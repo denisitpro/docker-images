@@ -1,5 +1,5 @@
 # Build arguments for version control
-ARG ALPINE_VERSION=3.22
+ARG ALPINE_VERSION
 
 # Stage 1: Version Configuration Reader
 # Reads version specifications from version.txt file

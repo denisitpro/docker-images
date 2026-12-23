@@ -1,4 +1,5 @@
-FROM debian:buster-slim
+ARG DEBIAN10_CODENAME
+FROM debian:${DEBIAN10_CODENAME}-slim
 
 
 RUN apt-get update

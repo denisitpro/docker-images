@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.6
 # Set the Ubuntu image version as a build argument
-ARG UBUNTU_IMAGE_VERSION=26.04
+ARG UBUNTU_IMAGE_VERSION
 ARG VAULT_VERSION
 ARG CONSUL_VERSION
 ARG HELM_VERSION

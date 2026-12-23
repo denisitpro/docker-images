@@ -3,6 +3,10 @@ need download actual core
 
 * alpine - https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64/
 
+## Versions
+
+Dockerfiles hold no version pins, by design: every version comes from outside as a build arg. Rule: [CLAUDE.md](CLAUDE.md).
+
 ## Image tag scheme
 
 Every new image in this repo follows this scheme (owner, 2026-12-22: the scheme must be shared so similar projects do not invent their own). Docker Hub namespace `denisitpro`, one workflow `.github/workflows/<image>.yml`, versions in `<image>/version.txt`.
