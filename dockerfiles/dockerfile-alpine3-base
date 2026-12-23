@@ -1,5 +1,6 @@
 FROM scratch
-ADD alpine-minirootfs-3.16.2-x86_64.tar.gz /
+ARG ALPINE_ROOTFS
+ADD ${ALPINE_ROOTFS:?} /
 CMD ["/bin/sh"]
 RUN apk update
 RUN apk add ca-certificates curl wget git openssh-client

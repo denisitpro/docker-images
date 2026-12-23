@@ -1,3 +1,11 @@
+## Build
+
+Versions come from `version.txt`; the Dockerfile has no defaults.
+
+```bash
+docker build $(sed 's/^/--build-arg /' version.txt) -t docker-wait .
+```
+
 ## Example usage:
 Fork https://github.com/dadarek/docker-wait-for-dependencies 
 

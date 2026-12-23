@@ -1,9 +1,10 @@
 # syntax=docker/dockerfile:1.6
 ARG PYTHON_VERSION
 ARG UV_VERSION
+ARG BUN_VERSION
 
 FROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uv
-FROM oven/bun:1.4.5 AS bun
+FROM oven/bun:${BUN_VERSION} AS bun
 FROM python:${PYTHON_VERSION}-slim-trixie
 
 ARG M3_VERSION

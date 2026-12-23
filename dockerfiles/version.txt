@@ -1,0 +1,3 @@
+ALPINE_ROOTFS=alpine-minirootfs-3.16.2-x86_64.tar.gz
+DEBIAN10_CODENAME=buster
+DEBIAN9_CODENAME=stretch

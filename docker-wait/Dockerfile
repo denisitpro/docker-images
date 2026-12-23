@@ -1,4 +1,5 @@
-FROM alpine:3.25
+ARG ALPINE_VERSION
+FROM alpine:${ALPINE_VERSION}
 
 ADD entrypoint.sh /usr/local/bin/entrypoint.sh
 
