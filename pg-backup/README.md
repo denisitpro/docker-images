@@ -61,4 +61,4 @@ Versions are in `version.txt`; the Dockerfile has no defaults. Image tag: `<PG_V
 docker build $(sed 's/^/--build-arg /' version.txt) -t pg-backup:local .
 ```
 
-The workflow runs only when the image files or the workflow itself change; it pushes to Docker Hub only from `main`.
+The workflow runs only when `version.txt` changes on a branch other than `main`, and pushes to Docker Hub from that branch.

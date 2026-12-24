@@ -6,4 +6,4 @@ Tags per Go version: `X.Y.Z` (exact) and `X.Y` (floating, for a go.mod with `go 
 
 golangci-lint: the `golangci-lint-<ver>-linux-<TARGETARCH>.tar.gz` asset of the `GOLANGCI_LINT_VERSION` release (amd64, arm64), sha256-checked against the release's `-checksums.txt`; nothing is compiled. golangci-lint refuses a module whose go.mod `go` directive is newer than the Go it was built with, so the Dockerfile reads `golangci-lint --version` ("built with goX.Y.Z") and fails the build when its major.minor is lower than `GO_VERSION`'s (patch is not enforced by golangci-lint). govulncheck publishes no release binaries and stays a `go install`.
 
-Add a Go version: append a line to `go-versions.txt` (full `X.Y.Z`), merge to `main`; the workflow builds every listed version and pushes both tags. Changing `app-version.txt` rebuilds all versions and overwrites their tags.
+Add a Go version: append a line to `go-versions.txt` (full `X.Y.Z`) and bump `version.txt` on a branch; the workflow builds every listed version and pushes both tags. A change to `app-version.txt` also needs the `version.txt` bump, and overwrites the tags.

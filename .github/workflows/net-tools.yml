@@ -1,15 +1,11 @@
 name: publish net-tools
 
-on:
+"on":
   push:
-    tags:
-      - '**'
+    branches-ignore:
+      - main
     paths:
-      - 'net-tools/*'  # only debug
-      - '.github/workflows/net-tools.yml'
-#      - net-tools/version.txt
-
-
+      - 'net-tools/version.txt'
 jobs:
   build_image:
     runs-on: ubuntu-latest
