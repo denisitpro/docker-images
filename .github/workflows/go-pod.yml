@@ -1,16 +1,11 @@
 name: publish go-pod
 
-on:
+"on":
   push:
-    # branches:
-    #   - main
-    # tags:
-    #   - '**'
+    branches-ignore:
+      - main
     paths:
-      - 'go-pod/*'
-      - '.github/workflows/go-pod.yml'
-
-
+      - 'go-pod/version.txt'
 jobs:
   matrix:
     runs-on: ubuntu-latest

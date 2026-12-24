@@ -1,12 +1,10 @@
 name: publish m3-memory
 "on":
   push:
+    branches-ignore:
+      - main
     paths:
-      - 'm3-memory/**'
-    # branches:
-    #   - main
-    # tags:
-    #   - '**'
+      - 'm3-memory/version.txt'
   workflow_dispatch:
     inputs:
       version:

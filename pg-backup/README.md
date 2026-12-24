@@ -25,10 +25,10 @@ One pair of quotes around a value is removed (`docker run --env-file` passes the
 
 ```bash
 # to S3 (server cron or laptop)
-docker run --rm --env-file backup.env denisitpro/pg-backup:19.0-r1
+docker run --rm --env-file backup.env denisitpro/pg-backup:19.0-r2
 
 # to a local directory (no S3_* in the env file)
-docker run --rm --env-file backup.env --user "$(id -u):$(id -g)" -v "$PWD/backup:/backup" denisitpro/pg-backup:19.0-r1
+docker run --rm --env-file backup.env --user "$(id -u):$(id -g)" -v "$PWD/backup:/backup" denisitpro/pg-backup:19.0-r2
 ```
 
 Exit code is 0 only when the whole object or file is written. A failed run leaves no file or object under a backup name.
@@ -61,4 +61,4 @@ Versions are in `version.txt`; the Dockerfile has no defaults. Image tag: `<PG_V
 docker build $(sed 's/^/--build-arg /' version.txt) -t pg-backup:local .
 ```
 
-The workflow runs only when the image files or the workflow itself change; it pushes to Docker Hub only from `main`.
+The workflow runs only when `version.txt` changes on a branch other than `main`, and pushes to Docker Hub from that branch.

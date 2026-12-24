@@ -10,3 +10,22 @@ This is the design (owner, 2026-12-23: «Мы специально в докер
 - Dependabot covers GitHub Actions only. Do not add its `docker` ecosystem: it works on literal tags and would require them.
 - BuildKit's `InvalidDefaultArgInFrom` warning is expected here. Do not silence it with a default.
 - Not a pin: the `# syntax=docker/dockerfile:1.x` parser directive, which cannot read an `ARG`.
+
+## When an image builds
+
+Only when `<image>/version.txt` changes on a branch other than `main`; the image is published from that branch (owner, 2026-12-24: «Что-то поправили, надо проверить версию апнул изи»). No triggers on other files, the workflow itself, pull requests, tags or `main`: the repo will hold many images, and each build must be one somebody asked for.
+
+Write every workflow this way, changing only the image name (`workflow_dispatch` may be added):
+
+```yaml
+"on":
+  push:
+    branches-ignore:
+      - main
+    paths:
+      - '<image>/version.txt'
+```
+
+- The job builds and pushes unconditionally: no `if` on `main` or on pull requests.
+- Removing `branches: [main]` is not enough, `main` then builds again; it takes `branches-ignore`.
+- To build a change, bump the version in `<image>/version.txt` on the branch that carries it. A new image ships its own `version.txt`.
