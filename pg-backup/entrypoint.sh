@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # pg-backup: dump | gzip | rage -> S3 object (rclone rcat) or a file in a mounted directory.
-# BACKUP_MODE picks the dump: pg (pg_dump), pg-all (pg_dumpall), files (tar), surreal (HTTP exports).
+# BACKUP_MODE picks the dump: pg (pg_dump), pg-all (pg_dumpall), files (tar), surreal (HTTP exports);
+# upload makes no dump, it sends ready *.age files to S3.
 # Plaintext exists only in pipes and, for surreal, in a tmpfs. A finished-looking name appears only
 # after every stage succeeded.
 set -euo pipefail
@@ -28,12 +29,9 @@ case $mode in
   pg | pg-all) required=DATABASE_URL ext=sql ;;
   files) required='' ext=tar ;;
   surreal) required="SURREAL_USER SURREAL_PASS" ext=tar ;;
-  *) die "BACKUP_MODE must be pg, pg-all, files or surreal" ;;
+  upload) ;;
+  *) die "BACKUP_MODE must be pg, pg-all, files, surreal or upload" ;;
 esac
-for name in $required BACKUP_NAME AGE_RECIPIENT; do
-  [[ -n ${!name-} ]] || die "$name is not set"
-done
-[[ $BACKUP_NAME =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "BACKUP_NAME may hold only letters, digits, '.', '_' and '-'"
 
 # True when the directory is, or is inside, a volume mounted into the container.
 on_volume() {
@@ -41,6 +39,105 @@ on_volume() {
   until [[ $probe == / ]] || mountpoint -q "$probe"; do probe=$(dirname "$probe"); done
   [[ $probe != / ]]
 }
+
+setup_s3() {
+  # A half-set S3 config must not fall back to a directory inside a container that is about to be removed.
+  for name in S3_ENDPOINT S3_BUCKET S3_ACCESS_KEY_ID S3_SECRET_ACCESS_KEY; do
+    [[ -n ${!name-} ]] || die "$name is not set (required for S3)"
+  done
+  prefix=${S3_PREFIX-}
+  while [[ $prefix == /* ]]; do prefix=${prefix#/}; done
+  while [[ $prefix == */ ]]; do prefix=${prefix%/}; done
+  export RCLONE_CONFIG=/dev/null
+  export RCLONE_CONFIG_DST_TYPE=s3 RCLONE_CONFIG_DST_PROVIDER=Other
+  export RCLONE_CONFIG_DST_ENDPOINT="$S3_ENDPOINT" RCLONE_CONFIG_DST_REGION="${S3_REGION-}"
+  export RCLONE_CONFIG_DST_ACCESS_KEY_ID="$S3_ACCESS_KEY_ID"
+  export RCLONE_CONFIG_DST_SECRET_ACCESS_KEY="$S3_SECRET_ACCESS_KEY"
+  # Without this rclone creates a missing bucket, and a typo in S3_BUCKET would pass.
+  export RCLONE_CONFIG_DST_NO_CHECK_BUCKET=true
+}
+
+stop_upload() {
+  local pid i
+  [[ -s $work/upload.pid ]] || return 0
+  pid=$(<"$work/upload.pid")
+  # On TERM rclone aborts its multipart upload; KILL is for one that does not exit.
+  kill -TERM "$pid" 2>/dev/null || return 0
+  for ((i = 0; i < 80; i++)); do
+    kill -0 "$pid" 2>/dev/null || return 0
+    sleep 0.1
+  done
+  kill -KILL "$pid" 2>/dev/null || true
+}
+
+interrupted() {
+  trap '' HUP INT TERM
+  log "ERROR: interrupted"
+  stop_upload
+  exit 143
+}
+
+# Runs a command so that `docker stop` is handled at once and ends it.
+interruptible() {
+  "$@" &
+  echo "$!" >"$work/upload.pid"
+  wait "$!"
+}
+
+# True when the stored object has exactly the bytes of the file. Sizes, times and checksums are not
+# trusted: an object may carry no checksum.
+same_as_stored() { rclone cat "dst:$S3_BUCKET/$key" | cmp -s - "$file"; }
+
+# Sends every ready file and goes on after a failed one. Nothing local is changed, and an object that
+# already exists is never written: the bucket may forbid it.
+upload_ready() {
+  local dir=${BACKUP_DIR:-/backup} stored file name key failed=0 files
+  [[ -d $dir ]] || die "$dir is not a directory: mount the files with -v /host/path:$dir:ro"
+  dir=$(realpath "$dir")
+  on_volume "$dir" || die "$dir is not on a mounted volume: mount the files with -v /host/path:$dir:ro"
+  # The glob skips hidden names, so unfinished .<name>.part files are never seen.
+  shopt -s nullglob
+  files=("$dir"/*.age)
+  ((${#files[@]} > 0)) || die "$dir holds no *.age file"
+  setup_s3
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  trap interrupted HUP INT TERM
+  interruptible rclone lsf --files-only "dst:$S3_BUCKET/$prefix" >"$work/stored" || die "cannot list s3://$S3_BUCKET/$prefix"
+  stored=$(<"$work/stored")
+  for file in "${files[@]}"; do
+    name=${file##*/}
+    key="${prefix:+$prefix/}$name"
+    # rclone skips a symlink and still exits 0.
+    if [[ -L $file || ! -f $file ]]; then
+      log "ERROR: $name is not a regular file"
+    elif grep -qxF -- "$name" <<<"$stored"; then
+      if interruptible same_as_stored; then
+        log "already stored: $name"
+        continue
+      fi
+      log "ERROR: $name: the object in the bucket differs or cannot be read; it was not overwritten"
+    elif interruptible rclone copyto --immutable --stats 0 "$file" "dst:$S3_BUCKET/$key"; then
+      log "stored: $name"
+      continue
+    else
+      log "ERROR: $name: upload failed"
+    fi
+    failed=$((failed + 1))
+  done
+  ((failed == 0)) || die "$failed of ${#files[@]} files are not stored in s3://$S3_BUCKET/$prefix"
+  log "OK: ${#files[@]} files stored in s3://$S3_BUCKET/$prefix"
+}
+
+if [[ $mode == upload ]]; then
+  upload_ready
+  exit
+fi
+
+for name in $required BACKUP_NAME AGE_RECIPIENT; do
+  [[ -n ${!name-} ]] || die "$name is not set"
+done
+[[ $BACKUP_NAME =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "BACKUP_NAME may hold only letters, digits, '.', '_' and '-'"
 
 setup_pg() {
   # The password leaves the URL for PGPASSWORD, so it is never a process argument. The pattern refuses
@@ -111,22 +208,9 @@ trap cleanup EXIT
 
 s3_vars=${S3_ENDPOINT-}${S3_REGION-}${S3_BUCKET-}${S3_PREFIX-}${S3_ACCESS_KEY_ID-}${S3_SECRET_ACCESS_KEY-}
 if [[ -n $s3_vars ]]; then
-  # A half-set S3 config must not fall back to a directory inside a container that is about to be removed.
-  for name in S3_ENDPOINT S3_BUCKET S3_ACCESS_KEY_ID S3_SECRET_ACCESS_KEY; do
-    [[ -n ${!name-} ]] || die "$name is not set (required once any S3_* variable is set)"
-  done
-  prefix=${S3_PREFIX-}
-  while [[ $prefix == /* ]]; do prefix=${prefix#/}; done
-  while [[ $prefix == */ ]]; do prefix=${prefix%/}; done
+  setup_s3
   key="${prefix:+$prefix/}$file"
   target="s3://$S3_BUCKET/$key"
-  export RCLONE_CONFIG=/dev/null
-  export RCLONE_CONFIG_DST_TYPE=s3 RCLONE_CONFIG_DST_PROVIDER=Other
-  export RCLONE_CONFIG_DST_ENDPOINT="$S3_ENDPOINT" RCLONE_CONFIG_DST_REGION="${S3_REGION-}"
-  export RCLONE_CONFIG_DST_ACCESS_KEY_ID="$S3_ACCESS_KEY_ID"
-  export RCLONE_CONFIG_DST_SECRET_ACCESS_KEY="$S3_SECRET_ACCESS_KEY"
-  # Without this rclone creates a missing bucket, and a typo in S3_BUCKET would pass.
-  export RCLONE_CONFIG_DST_NO_CHECK_BUCKET=true
 else
   dir=${BACKUP_DIR:-/backup}
   [[ -d $dir ]] || die "no S3_* variables and $dir is not a directory: mount one with -v /host/path:$dir"
@@ -225,19 +309,6 @@ upload() {
   exec rclone rcat "dst:$S3_BUCKET/$key" --stats 0
 }
 
-stop_upload() {
-  local pid i
-  [[ -s $work/upload.pid ]] || return 0
-  pid=$(<"$work/upload.pid")
-  # On TERM rclone aborts its multipart upload; KILL is for one that does not exit.
-  kill -TERM "$pid" 2>/dev/null || return 0
-  for ((i = 0; i < 80; i++)); do
-    kill -0 "$pid" 2>/dev/null || return 0
-    sleep 0.1
-  done
-  kill -KILL "$pid" 2>/dev/null || true
-}
-
 # rclone reads end of input as "the object is complete". The gate keeps its input open until the
 # earlier stages are known to be good, and stops it first when one is not.
 gate() {
@@ -261,12 +332,6 @@ gate() {
   fi
 ) &
 
-interrupted() {
-  trap '' HUP INT TERM
-  log "ERROR: interrupted"
-  stop_upload
-  exit 143
-}
 trap interrupted HUP INT TERM
 wait "$!" || true
 
