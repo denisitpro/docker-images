@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# pg-backup: pg_dump | gzip | rage -> S3 object (rclone rcat) or a file in a mounted directory.
-# Plaintext exists only in pipes. A finished-looking name appears only after every stage succeeded.
+# pg-backup: dump | gzip | rage -> S3 object (rclone rcat) or a file in a mounted directory.
+# BACKUP_MODE picks the dump: pg (pg_dump), pg-all (pg_dumpall), files (tar), surreal (HTTP exports).
+# Plaintext exists only in pipes and, for surreal, in a tmpfs. A finished-looking name appears only
+# after every stage succeeded.
 set -euo pipefail
 
 log() { printf 'pg-backup: %s\n' "$*" >&2; }
@@ -16,38 +18,96 @@ unquote() {
     printf -v "$1" '%s' "${value:1:${#value}-2}"
   fi
 }
-for name in DATABASE_URL BACKUP_NAME AGE_RECIPIENT BACKUP_DIR "${!S3_@}" "${!PG@}" "${!RCLONE_@}"; do
+for name in BACKUP_MODE DATABASE_URL BACKUP_NAME AGE_RECIPIENT BACKUP_DIR SOURCE_DIR \
+  "${!SURREAL_@}" "${!S3_@}" "${!PG@}" "${!RCLONE_@}"; do
   [[ -z $name ]] || unquote "$name"
 done
 
-for name in DATABASE_URL BACKUP_NAME AGE_RECIPIENT; do
+mode=${BACKUP_MODE:-pg}
+case $mode in
+  pg | pg-all) required=DATABASE_URL ext=sql ;;
+  files) required='' ext=tar ;;
+  surreal) required="SURREAL_USER SURREAL_PASS" ext=tar ;;
+  *) die "BACKUP_MODE must be pg, pg-all, files or surreal" ;;
+esac
+for name in $required BACKUP_NAME AGE_RECIPIENT; do
   [[ -n ${!name-} ]] || die "$name is not set"
 done
 [[ $BACKUP_NAME =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "BACKUP_NAME may hold only letters, digits, '.', '_' and '-'"
 
-# The password leaves the URL for PGPASSWORD, so it is never a process argument. The pattern refuses
-# anything libpq would split differently, because libpq would then quote parts of it in an error.
-url_pattern='^(postgres(ql)?://)(([^/?#@:]*)(:([^/?#@]*))?@)?([^#@]*)$'
-[[ $DATABASE_URL =~ $url_pattern ]] ||
-  die "DATABASE_URL must be postgres://user:password@host[:port]/db[?params]; percent-encode @ / ? # in the password"
-scheme=${BASH_REMATCH[1]} user=${BASH_REMATCH[4]} password=${BASH_REMATCH[6]} rest=${BASH_REMATCH[7]}
-[[ ! $rest =~ [?\&]password= ]] || die "DATABASE_URL: put the password before '@', not in ?password="
-url="$scheme${user:+$user@}$rest"
-if [[ -n $password ]]; then
-  password=${password//\\/\\\\}
-  printf -v PGPASSWORD '%b' "${password//%/\\x}"
-  export PGPASSWORD
-fi
-unset DATABASE_URL password
+# True when the directory is, or is inside, a volume mounted into the container.
+on_volume() {
+  local probe=$1
+  until [[ $probe == / ]] || mountpoint -q "$probe"; do probe=$(dirname "$probe"); done
+  [[ $probe != / ]]
+}
 
-file="${BACKUP_NAME}_$(date -u +%Y%m%dT%H%M%SZ).sql.gz.age"
+setup_pg() {
+  # The password leaves the URL for PGPASSWORD, so it is never a process argument. The pattern refuses
+  # anything libpq would split differently, because libpq would then quote parts of it in an error.
+  url_pattern='^(postgres(ql)?://)(([^/?#@:]*)(:([^/?#@]*))?@)?([^#@]*)$'
+  [[ $DATABASE_URL =~ $url_pattern ]] ||
+    die "DATABASE_URL must be postgres://user:password@host[:port]/db[?params]; percent-encode @ / ? # in the password"
+  scheme=${BASH_REMATCH[1]} user=${BASH_REMATCH[4]} password=${BASH_REMATCH[6]} rest=${BASH_REMATCH[7]}
+  [[ ! $rest =~ [?\&]password= ]] || die "DATABASE_URL: put the password before '@', not in ?password="
+  url="$scheme${user:+$user@}$rest"
+  if [[ -n $password ]]; then
+    password=${password//\\/\\\\}
+    printf -v PGPASSWORD '%b' "${password//%/\\x}"
+    export PGPASSWORD
+  fi
+  unset DATABASE_URL password
+}
+
+# A wrong -v path gives an empty directory, so "exists" is not enough.
+setup_files() {
+  local found link target
+  source_dir=${SOURCE_DIR:-/source}
+  [[ -d $source_dir ]] || die "$source_dir is not a directory: mount the data with -v /host/path:$source_dir:ro"
+  source_dir=$(realpath "$source_dir")
+  on_volume "$source_dir" || die "$source_dir is not on a mounted volume: mount the data with -v /host/path:$source_dir:ro"
+  found=$(find "$source_dir" -type f -print -quit) || die "cannot read $source_dir"
+  [[ -n $found ]] || die "$source_dir holds no files"
+  # tar stores a link, not what it points to (a Postgres tablespace or a moved pg_wal).
+  while IFS= read -r -d '' link; do
+    target=$(realpath -m -- "$link")
+    [[ $target == "$source_dir" || $target == "$source_dir"/* ]] ||
+      die "$link points outside $source_dir: its target would be missing from the archive"
+  done < <(find "$source_dir" -type l -print0)
+}
+
+setup_surreal() {
+  surreal_url=${SURREAL_URL:-http://127.0.0.1:8000}
+  while [[ $surreal_url == */ ]]; do surreal_url=${surreal_url%/}; done
+  [[ $surreal_url =~ ^https?://[^@]+$ ]] || die "SURREAL_URL must be http(s)://host[:port] without credentials"
+  [[ $SURREAL_USER != *:* ]] || die "SURREAL_USER must not hold ':'"
+  [[ $SURREAL_USER$SURREAL_PASS != *[$'\r\n']* ]] || die "SURREAL_USER and SURREAL_PASS must be single lines"
+  # Escaped for a quoted value in a curl config.
+  surreal_auth="$SURREAL_USER:$SURREAL_PASS"
+  surreal_auth=${surreal_auth//\\/\\\\}
+  surreal_auth=${surreal_auth//\"/\\\"}
+  unset SURREAL_PASS
+  # Exports are plaintext files until tar reads them.
+  [[ $(stat -f -c %T /work 2>/dev/null) == tmpfs ]] || die "/work is not a tmpfs: add --tmpfs /work"
+}
+
+case $mode in
+  pg | pg-all) setup_pg ;;
+  files) setup_files ;;
+  surreal) setup_surreal ;;
+esac
+
+file="${BACKUP_NAME}_$(date -u +%Y%m%dT%H%M%SZ).$ext.gz.age"
 work=$(mktemp -d)
+stage=
 part=
 cleanup() {
   rm -rf "$work"
+  [[ -z $stage ]] || rm -rf "$stage"
   [[ -z $part ]] || rm -f "$part"
 }
 trap cleanup EXIT
+[[ $mode != surreal ]] || stage=$(mktemp -d /work/pg-backup.XXXXXX)
 
 s3_vars=${S3_ENDPOINT-}${S3_REGION-}${S3_BUCKET-}${S3_PREFIX-}${S3_ACCESS_KEY_ID-}${S3_SECRET_ACCESS_KEY-}
 if [[ -n $s3_vars ]]; then
@@ -71,15 +131,93 @@ else
   dir=${BACKUP_DIR:-/backup}
   [[ -d $dir ]] || die "no S3_* variables and $dir is not a directory: mount one with -v /host/path:$dir"
   dir=$(realpath "$dir")
-  probe=$dir
-  until [[ $probe == / ]] || mountpoint -q "$probe"; do probe=$(dirname "$probe"); done
-  [[ $probe != / ]] || die "$dir is not on a mounted volume: the file would vanish with the container"
+  on_volume "$dir" || die "$dir is not on a mounted volume: the file would vanish with the container"
   part="$dir/.$file.part"
   target="$dir/$file"
 fi
 
+dump_pg() { pg_dump --no-password --dbname="$url"; }
+# Roles and every database; the database in the URL is ignored.
+dump_pg_all() { pg_dumpall --no-password --dbname="$url"; }
+
+dump_files() {
+  local rc=0
+  tar --numeric-owner -C "$source_dir" -cf - . || rc=$?
+  # tar exits 1 when a file changed or vanished while it was read, expected for a live data directory.
+  if ((rc == 1)); then
+    log "WARNING: files changed while they were read; the archive is not a point-in-time copy"
+    return 0
+  fi
+  return "$rc"
+}
+
+# GET or POST with curl; anything but HTTP 200 fails (curl itself accepts a redirect).
+surreal_request() { # output-file curl-args... url
+  local out=$1 code
+  shift
+  code=$(curl -q -sS --connect-timeout 30 --config <(printf 'user = "%s"\n' "$surreal_auth") \
+    --output "$out" --write-out '%{http_code}' "$@") || die "SurrealDB request failed: ${*: -1}"
+  [[ $code == 200 ]] || die "SurrealDB answered HTTP $code to ${*: -1} (check SURREAL_USER and SURREAL_PASS)"
+}
+
+# One statement per request: /sql answers 200 even when the statement failed.
+surreal_sql() { # output-file statement curl-args...
+  local out=$1 query=$2 ok='"status":"OK","time":"[^"]*"(,"type":null)?[}]]$'
+  shift 2
+  surreal_request "$out" "$@" --header 'Accept: application/json' --data-binary "$query" "$surreal_url/sql"
+  [[ $(<"$out") =~ $ok ]] || die "SurrealDB did not run '$query': $(head -c 500 "$out")"
+}
+
+# Fills the array "names". A name goes into an HTTP header and a file name, so any other character
+# fails the run instead of being skipped or mangled.
+surreal_names() { # info-statement key curl-args...
+  local query="RETURN object::keys(($1).$2);" name='"[A-Za-z0-9_][A-Za-z0-9_.-]*"' list
+  shift 2
+  surreal_sql "$work/names" "$query" "$@"
+  local pattern='^[[][{]"result":[[](('"$name"'(,'"$name"')*)?)],"status":"OK",'
+  [[ $(<"$work/names") =~ $pattern ]] ||
+    die "unsupported namespace or database name (allowed: letters, digits, '_', then also '.' and '-'): $(head -c 500 "$work/names")"
+  list=${BASH_REMATCH[1]//\"/}
+  IFS=, read -r -a names <<<"$list"
+}
+
+# Every database as <namespace>/<database>.surql, plus the root and namespace INFO, which no export holds.
+dump_surreal() {
+  local LC_ALL=C ns db count=0 names=() namespaces
+  surreal_request "$work/version" "$surreal_url/version"
+  # Older servers can end a failed export like a complete one.
+  [[ $(<"$work/version") =~ ^surrealdb-([0-9]+)[.] ]] && ((BASH_REMATCH[1] >= 4)) ||
+    die "SurrealDB 4 or newer is required, the server says: $(head -c 100 "$work/version")"
+  surreal_sql "$stage/root.info.json" 'INFO FOR ROOT;'
+  surreal_names 'INFO FOR ROOT' namespaces
+  namespaces=("${names[@]}")
+  for ns in "${namespaces[@]}"; do
+    mkdir "$stage/$ns"
+    surreal_sql "$stage/$ns/ns.info.json" 'INFO FOR NS;' --header "surreal-ns: $ns"
+    surreal_names 'INFO FOR NS' databases --header "surreal-ns: $ns"
+    for db in "${names[@]}"; do
+      log "exporting $ns/$db"
+      surreal_request "$stage/$ns/$db.surql" --header "surreal-ns: $ns" --header "surreal-db: $db" "$surreal_url/export"
+      grep -qx 'OPTION IMPORT;' "$stage/$ns/$db.surql" || die "the answer for $ns/$db is not a SurrealDB export"
+      count=$((count + 1))
+    done
+  done
+  ((count > 0)) || die "SurrealDB lists no database"
+  tar -C "$stage" -cf - .
+}
+
 # Each stage leaves a marker only when it succeeded.
-dump() { pg_dump --no-password --dbname="$url" && : >"$work/dump"; }
+dump() {
+  local rc
+  # Not part of a && or || list, so that set -e works inside.
+  (
+    set -e
+    "dump_${mode//-/_}"
+  )
+  rc=$?
+  ((rc == 0)) || return "$rc"
+  : >"$work/dump"
+}
 compress() { gzip -c && : >"$work/compress"; }
 encrypt() { rage --encrypt --recipient "$AGE_RECIPIENT" && : >"$work/encrypt"; }
 upload() {
