@@ -50,7 +50,8 @@ jobs:
         with:
           context: ./agent-pod
           push: true
-          platforms: linux/amd64,linux/arm64
+          # amd64 only while the image is being debugged: arm64 is built under emulation and is slow. Add linux/arm64 back at the end.
+          platforms: linux/amd64
           tags: |
             ${{ env.DOCKER_REPO }}:${{ env.VERSION }}
             ${{ env.DOCKER_REPO }}:${{ env.VERSION }}-${{ env.SHORT_SHA }}
