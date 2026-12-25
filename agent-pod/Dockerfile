@@ -17,13 +17,15 @@ ARG CODEX_VERSION
 ARG RTK_VERSION
 RUN : "${TARGETARCH:?}" "${CUE_VERSION:?}" "${KUBECTL_VERSION:?}" "${GH_VERSION:?}" "${CODEX_VERSION:?}" "${RTK_VERSION:?}"
 
-# apt, from the Ubuntu archive. The pod is not root and has no sudo, so what is missing here cannot be added later.
+# apt, from the Ubuntu archive. The pod is not root; its user has passwordless sudo, so `sudo apt-get update` and
+# `sudo apt-get install` work in a running pod. What they add is lost when the container restarts.
+#   sudo                          installing packages in a running pod
 #   ca-certificates, curl, wget   HTTPS
 #   git, openssh-client           clone, commit, push
 #   make, python3, patch          repository targets, scripts met on the way, diffs
 #   jq, ripgrep, fd-find, file, tree, less, nano   reading, searching and editing; the rules' status line calls jq
 #   zip, unzip, xz-utils, zstd, rsync              archives and copies
-#   procps, lsof                  ps, top, pkill, open files: watch and stop what the agents started
+#   procps, htop, lsof            ps, top, pkill, open files: watch and stop what the agents started
 #   iproute2, iputils-ping, bind9-dnsutils, netcat-openbsd         ss, ip, ping, dig, nc
 #   tmux                          the session survives a dropped kubectl exec
 #   tini                          PID 1: reaps orphans and stops on SIGTERM
@@ -35,6 +37,7 @@ RUN apt-get update && \
     fd-find \
     file \
     git \
+    htop \
     iproute2 \
     iputils-ping \
     jq \
@@ -49,6 +52,7 @@ RUN apt-get update && \
     python3 \
     ripgrep \
     rsync \
+    sudo \
     tini \
     tmux \
     tree \
@@ -151,7 +155,9 @@ COPY tmux.conf /etc/tmux.conf
 # over HOME, so the home directory is created empty and config lives under /etc.
 RUN groupadd --gid 10001 runner && \
     useradd --uid 10001 --gid 10001 --no-create-home --home-dir /home/runner --shell /bin/bash runner && \
-    install -d -o runner -g runner /home/runner
+    install -d -o runner -g runner /home/runner && \
+    echo 'runner ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/runner && \
+    chmod 0440 /etc/sudoers.d/runner
 
 ENV HOME=/home/runner \
     LANG=C.UTF-8 \
