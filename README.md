@@ -17,6 +17,16 @@ Every new image in this repo follows this scheme (owner, 2026-12-22: the scheme 
 - A published version tag is never overwritten: the workflow refuses to push it again, a changed image gets the next `-rN`. A tag in an old scheme stays as it was published and is not deleted.
 - A workflow runs only when `<image>/version.txt` changes on a branch other than `main`, and publishes from that branch. Nothing builds on `main`, on a pull request or on a tag. To build a change, bump the version in that file.
 
+## hen-hex-rust
+
+Rust build and test pod for the Hex forks: `denisitpro/hen-hex-rust`, linux/amd64, `FROM denisitpro/agent-pod` (Ubuntu).
+
+Its tags differ from the scheme above, so that an update needs no CI edit (owner, 2026-12-25):
+
+- Immutable: `<RUST_VERSION>-trixie-<sha7 of this repo's commit>`, never overwritten.
+- Mutable: `<RUST_VERSION>-trixie` and `latest`, moved to every new build. `trixie` names the Debian of the Rust builder stage, not of the image.
+- To build: change `hen-hex-rust/version.txt` (a version, or bump `IMAGE_REV` when only other files changed) and push a branch other than `main`.
+
 ## rattle-build
 
 Build-only base image for projects that build on Rattle with Bazel (not a runtime image). Use it as the `FROM` of a builder stage so the toolchain is not installed on every build.

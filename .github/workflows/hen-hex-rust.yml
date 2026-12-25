@@ -1,0 +1,65 @@
+name: publish hen-hex-rust
+
+"on":
+  push:
+    branches-ignore:
+      - main
+    paths:
+      - 'hen-hex-rust/version.txt'
+jobs:
+  build_image:
+    runs-on: ubuntu-latest
+
+    env:
+      DOCKER_REPO: denisitpro/hen-hex-rust
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Extract version
+        id: meta
+        run: |
+          set -euo pipefail
+          source hen-hex-rust/version.txt
+          {
+            echo "version=${RUST_VERSION}-trixie"
+            echo "short_sha=${GITHUB_SHA::7}"
+            echo 'build_args<<EOF'
+            cat hen-hex-rust/version.txt
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        id: create_builder
+        uses: docker/setup-buildx-action@v4
+
+      # <version> and latest move with every build; only <version>-<sha7> is immutable.
+      - name: Refuse to overwrite the immutable tag
+        run: |
+          tag="$DOCKER_REPO:${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.short_sha }}"
+          if docker manifest inspect "$tag" >/dev/null 2>&1; then
+            echo "::error::$tag already exists; push a new commit that changes hen-hex-rust/version.txt" >&2
+            exit 1
+          fi
+
+      - name: Build and push
+        uses: docker/build-push-action@v7
+        with:
+          context: ./hen-hex-rust
+          push: true
+          # amd64 only for now, the base agent-pod has no arm64 either.
+          platforms: linux/amd64
+          # platforms: linux/amd64,linux/arm64
+          tags: |
+            ${{ env.DOCKER_REPO }}:${{ steps.meta.outputs.version }}
+            ${{ env.DOCKER_REPO }}:${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.short_sha }}
+            ${{ env.DOCKER_REPO }}:latest
+          build-args: ${{ steps.meta.outputs.build_args }}
+          builder: ${{ steps.create_builder.outputs.name }}
