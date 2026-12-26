@@ -56,7 +56,7 @@ jobs:
           set -euo pipefail
           {
             echo 'list<<EOF'
-            grep -E '^(RATTLE_COMMIT|RATTLE_BIN_URL|RATTLE_BIN_SHA256|BAZEL_VERSION|BAZEL_SHA256|BUN_VERSION|BUN_SHA256|UBUNTU_VERSION)=' rattle-build/version.txt
+            grep -E '^(RATTLE_COMMIT|RATTLE_BIN_URL|RATTLE_BIN_SHA256|BAZEL_VERSION|BAZEL_SHA256|BUN_VERSION|BUN_SHA256|UBUNTU_VERSION|RCLONE_VERSION)=' rattle-build/version.txt
             echo 'EOF'
           } >> "$GITHUB_OUTPUT"
 
@@ -91,6 +91,7 @@ jobs:
             test -x /opt/rattle/rattle/build/rattle
             bazel --version
             bun --version
+            rclone version
             touch /opt/bazel/disk-cache/.w /opt/bazel/repo-cache/.w
             rm /opt/bazel/disk-cache/.w /opt/bazel/repo-cache/.w
             for d in /tmp/warm /src/warm; do

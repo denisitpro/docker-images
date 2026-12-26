@@ -2,11 +2,13 @@
 ARG UBUNTU_IMAGE_VERSION
 ARG BUN_VERSION
 ARG YQ_VERSION
+ARG RCLONE_VERSION
 
 FROM oven/bun:${BUN_VERSION} AS bun
 FROM mikefarah/yq:${YQ_VERSION} AS yq
+FROM rclone/rclone:${RCLONE_VERSION} AS rclone
 
-# The image is Ubuntu plus what the steps below add: the Ubuntu archive, two binaries copied from their official
+# The image is Ubuntu plus what the steps below add: the Ubuntu archive, three binaries copied from their official
 # images, and official releases.
 FROM ubuntu:${UBUNTU_IMAGE_VERSION}
 ARG TARGETARCH
@@ -66,8 +68,10 @@ RUN apt-get update && \
     rm -rf /var/lib/apt/lists/*
 
 # Bun runs the rules' hooks and installer. yq is the one the rules' machines have, not Ubuntu's package of that name.
+# rclone copies files to and from object storage.
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 COPY --from=yq /usr/bin/yq /usr/local/bin/yq
+COPY --from=rclone /usr/local/bin/rclone /usr/local/bin/rclone
 
 # cue: the rules' hook on every agent launch calls it and blocks the launch without it. Same step as
 # agent-runner/Dockerfile: the release has no checksums file, so the sha256 of both archives is in cue-checksums.txt;
