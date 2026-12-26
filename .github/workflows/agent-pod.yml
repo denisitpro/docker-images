@@ -17,16 +17,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Extract version
-        run: |
-          echo "VERSION=$(cat agent-pod/version.txt)" >> $GITHUB_ENV
-          echo "SHORT_SHA=${GITHUB_SHA::7}" >> $GITHUB_ENV
-
-      - name: Load app versions
+      - name: Load versions
         run: |
           while IFS='=' read -r key value; do
             echo "$key=$value" >> $GITHUB_ENV
-          done < agent-pod/app-version.txt
+          done < agent-pod/version.txt
+          echo "SHORT_SHA=${GITHUB_SHA::7}" >> $GITHUB_ENV
 
       - name: Login to Docker Hub
         uses: docker/login-action@v4
@@ -40,8 +36,8 @@ jobs:
 
       - name: Refuse to overwrite a published version tag
         run: |
-          if docker manifest inspect "$DOCKER_REPO:$VERSION" >/dev/null 2>&1; then
-            echo "::error::$DOCKER_REPO:$VERSION already exists; bump agent-pod/version.txt" >&2
+          if docker manifest inspect "$DOCKER_REPO:$IMAGE_VERSION" >/dev/null 2>&1; then
+            echo "::error::$DOCKER_REPO:$IMAGE_VERSION already exists; bump IMAGE_VERSION in agent-pod/version.txt" >&2
             exit 1
           fi
 
@@ -53,13 +49,14 @@ jobs:
           # amd64 only while the image is being debugged: arm64 is built under emulation and is slow. Add linux/arm64 back at the end.
           platforms: linux/amd64
           tags: |
-            ${{ env.DOCKER_REPO }}:${{ env.VERSION }}
-            ${{ env.DOCKER_REPO }}:${{ env.VERSION }}-${{ env.SHORT_SHA }}
+            ${{ env.DOCKER_REPO }}:${{ env.IMAGE_VERSION }}
+            ${{ env.DOCKER_REPO }}:${{ env.IMAGE_VERSION }}-${{ env.SHORT_SHA }}
             ${{ env.DOCKER_REPO }}:latest
           build-args: |
             UBUNTU_IMAGE_VERSION=${{ env.UBUNTU_IMAGE_VERSION }}
             BUN_VERSION=${{ env.BUN_VERSION }}
             YQ_VERSION=${{ env.YQ_VERSION }}
+            RCLONE_VERSION=${{ env.RCLONE_VERSION }}
             CUE_VERSION=${{ env.CUE_VERSION }}
             KUBECTL_VERSION=${{ env.KUBECTL_VERSION }}
             GH_VERSION=${{ env.GH_VERSION }}

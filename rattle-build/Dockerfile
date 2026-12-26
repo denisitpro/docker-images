@@ -1,5 +1,9 @@
 # syntax=docker/dockerfile:1.6
 ARG UBUNTU_VERSION
+ARG RCLONE_VERSION
+
+FROM rclone/rclone:${RCLONE_VERSION} AS rclone
+
 FROM ubuntu:${UBUNTU_VERSION}
 
 ARG RATTLE_COMMIT
@@ -23,8 +27,10 @@ RUN for v in RATTLE_COMMIT RATTLE_BIN_URL RATTLE_BIN_SHA256 BAZEL_VERSION BAZEL_
     apt-get install -y --no-install-recommends \
       build-essential pkg-config git make curl ca-certificates tar zstd unzip \
       libpq-dev libcurl4-openssl-dev libssl-dev libjson-c-dev libopendkim-dev \
-      libc-ares-dev libgmime-3.0-dev && \
+      libc-ares-dev libgmime-3.0-dev libsqlite3-dev && \
     rm -rf /var/lib/apt/lists/*
+
+COPY --from=rclone /usr/local/bin/rclone /usr/local/bin/rclone
 
 RUN curl -fsSL -o /usr/local/bin/bazel \
       "https://github.com/bazelbuild/bazel/releases/download/${BAZEL_VERSION}/bazel-${BAZEL_VERSION}-linux-x86_64" && \
